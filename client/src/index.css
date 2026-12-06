@@ -1,51 +1,91 @@
 @import "tailwindcss";
 
-:root {
-  --yoru-void: #0A0E16;
-  --sumi-ink: #14181F;
-  --shin-crimson: #A31621;
-  --shin-crimson-deep: #6E0F17;
-  --blood-fresh: #C81124;
-  --blood-dried: #3D0B0F;
-  --kogane-gold: #B8912F;
-  --washi-paper: #EFE8D8;
-  --hagane-steel: #9FA8B5;
-
-  --glass-paper: rgba(239, 232, 216, 0.06);
-  --glass-paper-border: rgba(239, 232, 216, 0.14);
-  --glass-crimson: rgba(163, 22, 33, 0.16);
-  --glass-crimson-border: rgba(163, 22, 33, 0.35);
-
-  --elev-ambient: 0 8px 32px rgba(0, 0, 0, 0.45);
-  --elev-rim-light: inset 0 1px 0 rgba(239, 232, 216, 0.18);
+@theme {
+  --color-latuq-bg: #F6F4EF;
+  --color-latuq-bg-dark: #1F1F1F;
+  --color-latuq-ink: #2B2B2B;
+  --color-latuq-accent: #A9D6E5;
+  --color-pastel-rose: #F4B6B0;
+  --color-pastel-amber: #F6D6A0;
+  --color-pastel-sage: #BFD8B8;
+  --color-pastel-sky: #B5CDE6;
+  --color-pastel-lavender: #CFC1E6;
 }
 
-[data-theme="light"] {
-  --yoru-void: #F4F1EA;
-  --sumi-ink: #EAE4D7;
-  --shin-crimson: #A31621;
-  --shin-crimson-deep: #6E0F17;
-  --blood-fresh: #C81124;
-  --blood-dried: #E2D5CE;
-  --kogane-gold: #9A741B;
-  --washi-paper: #161A22;
-  --hagane-steel: #525C6A;
+:root {
+  /* Latuq Light Theme (Default) */
+  --latuq-bg: #F6F4EF;
+  --latuq-surface: #FFFFFF;
+  --latuq-surface-muted: #EDEAE2;
+  --latuq-ink: #2B2B2B;
+  --latuq-ink-muted: #66635E;
+  --latuq-border: rgba(43, 43, 43, 0.12);
+  --latuq-accent: #A9D6E5;
+  --latuq-accent-ink: #1C3B47;
 
-  --glass-paper: rgba(255, 255, 255, 0.72);
-  --glass-paper-border: rgba(22, 26, 34, 0.12);
-  --glass-crimson: rgba(163, 22, 33, 0.08);
-  --glass-crimson-border: rgba(163, 22, 33, 0.28);
+  /* Task / Project Pastel Palette */
+  --pastel-rose: #F4B6B0;
+  --pastel-amber: #F6D6A0;
+  --pastel-sage: #BFD8B8;
+  --pastel-sky: #B5CDE6;
+  --pastel-lavender: #CFC1E6;
 
-  --elev-ambient: 0 8px 28px rgba(22, 26, 34, 0.08);
-  --elev-rim-light: inset 0 1px 0 rgba(255, 255, 255, 0.8);
+  /* Compatibility tokens mapped to Latuq palette */
+  --yoru-void: var(--latuq-bg);
+  --sumi-ink: var(--latuq-surface);
+  --shin-crimson: #2B2B2B;
+  --shin-crimson-deep: #1F1F1F;
+  --blood-fresh: #2B2B2B;
+  --blood-dried: var(--latuq-surface-muted);
+  --kogane-gold: #4A8FA6;
+  --washi-paper: var(--latuq-ink);
+  --hagane-steel: var(--latuq-ink-muted);
+
+  --glass-paper: rgba(255, 255, 255, 0.85);
+  --glass-paper-border: var(--latuq-border);
+  --glass-crimson: rgba(169, 214, 229, 0.22);
+  --glass-crimson-border: rgba(74, 143, 166, 0.35);
+
+  --elev-ambient: 0 6px 24px rgba(43, 43, 43, 0.06);
+  --elev-rim-light: inset 0 1px 0 rgba(255, 255, 255, 0.7);
+}
+
+[data-theme="dark"] {
+  /* Latuq Dark Theme */
+  --latuq-bg: #1F1F1F;
+  --latuq-surface: #282828;
+  --latuq-surface-muted: #323232;
+  --latuq-ink: #F6F4EF;
+  --latuq-ink-muted: #A3A09A;
+  --latuq-border: rgba(246, 244, 239, 0.12);
+  --latuq-accent: #A9D6E5;
+  --latuq-accent-ink: #1F1F1F;
+
+  --yoru-void: var(--latuq-bg);
+  --sumi-ink: var(--latuq-surface);
+  --shin-crimson: #A9D6E5;
+  --shin-crimson-deep: #7AB8CD;
+  --blood-fresh: #A9D6E5;
+  --blood-dried: var(--latuq-surface-muted);
+  --kogane-gold: #A9D6E5;
+  --washi-paper: var(--latuq-ink);
+  --hagane-steel: var(--latuq-ink-muted);
+
+  --glass-paper: rgba(40, 40, 40, 0.84);
+  --glass-paper-border: var(--latuq-border);
+  --glass-crimson: rgba(169, 214, 229, 0.14);
+  --glass-crimson-border: rgba(169, 214, 229, 0.32);
+
+  --elev-ambient: 0 8px 28px rgba(0, 0, 0, 0.35);
+  --elev-rim-light: inset 0 1px 0 rgba(246, 244, 239, 0.08);
 }
 
 @layer base {
   html,
   body {
-    background-color: var(--yoru-void);
-    color: var(--washi-paper);
-    font-family: 'Manrope', system-ui, -apple-system, sans-serif;
+    background-color: var(--latuq-bg);
+    color: var(--latuq-ink);
+    font-family: 'Manrope', 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
     -webkit-font-smoothing: antialiased;
     min-height: 100vh;
     overflow-x: hidden;
@@ -55,7 +95,7 @@
   h2,
   h3,
   .font-display {
-    font-family: 'Shippori Mincho B1', Georgia, serif;
+    font-family: 'Plus Jakarta Sans', 'Manrope', system-ui, sans-serif;
     letter-spacing: -0.02em;
   }
 
@@ -64,29 +104,21 @@
   }
 }
 
-/* Battlefield grain + mist backdrop */
+.latuq-canvas {
+  background-color: var(--latuq-bg);
+}
+
 .yoru-canvas {
-  background:
-    radial-gradient(ellipse 75% 55% at 15% 10%, rgba(20, 24, 31, 0.92), transparent 70%),
-    radial-gradient(ellipse 60% 50% at 88% 85%, rgba(61, 11, 15, 0.22), transparent 68%),
-    var(--yoru-void);
+  background-color: var(--latuq-bg);
 }
 
-[data-theme="light"] .yoru-canvas {
-  background:
-    radial-gradient(ellipse 75% 55% at 15% 10%, rgba(234, 228, 215, 0.85), transparent 70%),
-    radial-gradient(ellipse 60% 50% at 88% 85%, rgba(163, 22, 33, 0.07), transparent 68%),
-    var(--yoru-void);
-}
-
-/* Shoji Glass System */
 .glass-panel {
   position: relative;
   background: var(--glass-paper);
-  backdrop-filter: blur(18px) saturate(140%);
-  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  backdrop-filter: blur(14px) saturate(125%);
+  -webkit-backdrop-filter: blur(14px) saturate(125%);
   border: 1px solid var(--glass-paper-border);
-  border-radius: 12px;
+  border-radius: 14px;
   box-shadow: var(--elev-ambient), var(--elev-rim-light);
 }
 
@@ -97,117 +129,17 @@
 
 @supports not (backdrop-filter: blur(1px)) {
   .glass-panel {
-    background: var(--sumi-ink);
-  }
-  .glass-panel--featured {
-    background: #231015;
+    background: var(--latuq-surface);
   }
 }
 
-/* Solid ink surface for scroll-heavy lists (capping backdrop-filter layers) */
 .ink-surface {
-  background: rgba(20, 24, 31, 0.88);
-  border: 1px solid rgba(239, 232, 216, 0.1);
-  border-radius: 10px;
+  background: var(--latuq-surface);
+  border: 1px solid var(--latuq-border);
+  border-radius: 12px;
 }
 
-[data-theme="light"] .ink-surface {
-  background: rgba(255, 255, 255, 0.85);
-  border: 1px solid rgba(22, 26, 34, 0.12);
-}
-
-/* Blade-edge light sweep on hover-enter */
-.blade-hover {
-  position: relative;
-  overflow: hidden;
-}
-.blade-hover::before {
-  content: "";
-  position: absolute;
-  top: 0;
-  left: -100%;
-  width: 60%;
-  height: 1px;
-  background: linear-gradient(90deg, transparent, rgba(239, 232, 216, 0.65), transparent);
-  pointer-events: none;
-  opacity: 0;
-}
-.blade-hover:hover::before {
-  animation: blade-sweep 420ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
-}
-
-@keyframes blade-sweep {
-  0% {
-    left: -60%;
-    opacity: 0.9;
-  }
-  100% {
-    left: 110%;
-    opacity: 0;
-  }
-}
-
-/* Iaido draw (one-shot hero reveal) */
-@keyframes iaido-draw {
-  0% {
-    clip-path: inset(0 100% 0 0);
-  }
-  100% {
-    clip-path: inset(0 0 0 0);
-  }
-}
-.animate-iaido {
-  animation: iaido-draw 460ms cubic-bezier(0.16, 1, 0.3, 1) both;
-}
-
-/* Live blood pulse */
-@keyframes live-pulse {
-  0%, 100% {
-    box-shadow: 0 0 0 0 rgba(200, 17, 36, 0.55);
-  }
-  50% {
-    box-shadow: 0 0 18px 2px rgba(200, 17, 36, 0.25);
-  }
-}
-.animate-live-pulse {
-  animation: live-pulse 2s ease-in-out infinite;
-}
-
-/* Drum pulse on timer tick */
-@keyframes drum-pulse {
-  0% {
-    transform: scale(1);
-    text-shadow: 0 0 0 rgba(200, 17, 36, 0);
-  }
-  40% {
-    transform: scale(1.03);
-    text-shadow: 0 0 14px rgba(200, 17, 36, 0.45);
-  }
-  100% {
-    transform: scale(1);
-    text-shadow: 0 0 0 rgba(200, 17, 36, 0);
-  }
-}
-.animate-drum-tick {
-  animation: drum-pulse 140ms ease-out;
-}
-
-/* Hanko stamp on session/task completion */
-@keyframes hanko-stamp {
-  0% {
-    transform: scale(1.4);
-    opacity: 0;
-  }
-  100% {
-    transform: scale(1);
-    opacity: 1;
-  }
-}
-.animate-hanko {
-  animation: hanko-stamp 180ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
-}
-
-/* Custom subtle scrollbars */
+/* Subtle scrollbar */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -216,19 +148,16 @@
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(159, 168, 181, 0.22);
-  border-radius: 0;
+  background: var(--latuq-border);
+  border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(163, 22, 33, 0.55);
+  background: var(--latuq-ink-muted);
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .animate-iaido,
-  .animate-live-pulse,
-  .animate-drum-tick,
-  .animate-hanko,
-  .blade-hover:hover::before {
-    animation: none !important;
+  * {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
   }
 }

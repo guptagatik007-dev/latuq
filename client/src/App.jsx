@@ -1,179 +1,248 @@
-import { Calendar, CheckSquare, Flame, HelpCircle, Moon, Sun, X } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import {
+  Calendar,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Layers,
+  Link2,
+  LogOut,
+  Moon,
+  RefreshCw,
+  Sun,
+  Timer,
+} from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { gcalApi } from './api/gcal.js';
 import { schedulesApi } from './api/schedules.js';
+import { sessionsApi } from './api/sessions.js';
 import { tasksApi } from './api/tasks.js';
-import DayTimeline from './components/DayTimeline.jsx';
-import FocusPlayer from './components/FocusPlayer.jsx';
-import SegmentEditor from './components/SegmentEditor.jsx';
-import TaskList from './components/TaskList.jsx';
-
-const NAV_ITEMS = [
-  { id: 'tasks', label: 'Tasks', icon: CheckSquare, shortcut: '1' },
-  { id: 'schedule', label: 'Schedule', icon: Calendar, shortcut: '2' },
-  { id: 'focus', label: 'Focus', icon: Flame, shortcut: '3' },
-];
+import CalendarTimeline from './components/CalendarTimeline.jsx';
+import FloatingTimer from './components/FloatingTimer.jsx';
+import LoadingSpinner from './components/LoadingSpinner.jsx';
+import SplashIntro from './components/SplashIntro.jsx';
+import StagesPanel from './components/StagesPanel.jsx';
 
 function getTodayStr() {
   return new Date().toISOString().slice(0, 10);
 }
 
+function addDays(dateStr, days) {
+  const d = new Date(`${dateStr}T00:00:00`);
+  d.setDate(d.getDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+function getWeekBounds(anchorDateStr) {
+  const d = new Date(`${anchorDateStr}T00:00:00`);
+  const day = d.getDay();
+  const diffToMonday = day === 0 ? -6 : 1 - day;
+  const monday = new Date(d);
+  monday.setDate(d.getDate() + diffToMonday);
+  const sunday = new Date(monday);
+  sunday.setDate(monday.getDate() + 6);
+  return {
+    start: monday.toISOString().slice(0, 10),
+    end: sunday.toISOString().slice(0, 10),
+  };
+}
+
+function fromMins(totalMins) {
+  const clamped = Math.max(0, Math.min(23 * 60 + 45, totalMins));
+  const h = Math.floor(clamped / 60);
+  const m = clamped % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+function toMins(timeStr) {
+  const [h, m] = timeStr.split(':').map(Number);
+  return h * 60 + m;
+}
+
 function getInitialTheme() {
-  const saved = localStorage.getItem('focus-theme');
+  const saved = localStorage.getItem('latuq-theme');
   if (saved === 'light' || saved === 'dark') return saved;
-  return window.matchMedia?.('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+  return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+}
+
+function getInitialDailyTarget() {
+  const saved = Number(localStorage.getItem('latuq-daily-target-mins'));
+  return !Number.isNaN(saved) && saved >= 30 ? saved : 480;
 }
 
 export default function App() {
-  const [view, setView] = useState('tasks');
   const [theme, setTheme] = useState(getInitialTheme);
-  const [zenMode, setZenMode] = useState(false);
-  const [showShortcuts, setShowShortcuts] = useState(false);
+  const [mobileTab, setMobileTab] = useState('stages'); // 'stages' | 'calendar' | 'timer'
+  const [activeDate, setActiveDate] = useState(getTodayStr);
+  const [viewMode, setViewMode] = useState('day'); // 'day' | 'week'
+  const [dailyTargetMins, setDailyTargetMins] = useState(getInitialDailyTarget);
 
   const [tasks, setTasks] = useState([]);
-  const [selectedTaskId, setSelectedTaskId] = useState(null);
-
-  const [scheduleDate, setScheduleDate] = useState(getTodayStr);
   const [schedules, setSchedules] = useState([]);
+  const [activeSession, setActiveSession] = useState(null);
+  const [linkedScheduleId, setLinkedScheduleId] = useState(() =>
+    localStorage.getItem('latuq-linked-schedule-id')
+  );
 
-  const [focusTaskId, setFocusTaskId] = useState(null);
   const [loading, setLoading] = useState(true);
   const [toasts, setToasts] = useState([]);
 
-  const pushToast = useCallback((message, { type = 'info', onUndo = null } = {}) => {
+  const [gcalStatus, setGcalStatus] = useState({
+    configured: false,
+    connected: false,
+    target_calendar_id: null,
+    calendar_name: null,
+  });
+  const [gcalCalendars, setGcalCalendars] = useState([]);
+  const [gcalEvents, setGcalEvents] = useState([]);
+  const [showGcalMenu, setShowGcalMenu] = useState(false);
+  const [gcalSyncing, setGcalSyncing] = useState(false);
+
+  const pushToast = useCallback((message, type = 'info') => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    setToasts((prev) => [...prev, { id, message, type, onUndo }]);
+    setToasts((prev) => [...prev, { id, message, type }]);
     setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 5000);
+    }, 4000);
   }, []);
 
-  // Apply theme to document root & persist
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
-    localStorage.setItem('focus-theme', theme);
+    localStorage.setItem('latuq-theme', theme);
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) {
+      meta.setAttribute('content', theme === 'dark' ? '#1F1F1F' : '#F6F4EF');
+    }
   }, [theme]);
 
-  // Global keyboard shortcuts
   useEffect(() => {
-    function onKeyDown(e) {
-      if (e.key === 'Escape') {
-        setShowShortcuts(false);
-        setZenMode(false);
-        return;
-      }
+    localStorage.setItem('latuq-daily-target-mins', String(dailyTargetMins));
+  }, [dailyTargetMins]);
 
-      const tag = e.target?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target?.isContentEditable) {
-        return;
-      }
-
-      if (e.key === '1') {
-        setZenMode(false);
-        setView('tasks');
-      } else if (e.key === '2') {
-        setZenMode(false);
-        setView('schedule');
-      } else if (e.key === '3') {
-        setView('focus');
-      } else if (e.key === '?') {
-        e.preventDefault();
-        setShowShortcuts((v) => !v);
-      } else if ((e.key === 'n' || e.key === 'N') && view === 'tasks') {
-        e.preventDefault();
-        document.getElementById('new-task-input')?.focus();
-      }
+  useEffect(() => {
+    if (linkedScheduleId) {
+      localStorage.setItem('latuq-linked-schedule-id', linkedScheduleId);
+    } else {
+      localStorage.removeItem('latuq-linked-schedule-id');
     }
-
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [view]);
+  }, [linkedScheduleId]);
 
   const loadTasks = useCallback(async () => {
-    try {
-      const data = await tasksApi.getTasks();
-      setTasks(data);
-      setSelectedTaskId((prev) => {
-        if (prev && data.some((t) => t.id === prev)) return prev;
-        return data[0]?.id || null;
-      });
-    } catch (err) {
-      pushToast(err.message, { type: 'error' });
-    } finally {
-      setLoading(false);
-    }
-  }, [pushToast]);
+    const data = await tasksApi.getTasks();
+    setTasks(data);
+  }, []);
 
-  const loadSchedules = useCallback(
-    async (date) => {
+  const loadSchedules = useCallback(async () => {
+    if (viewMode === 'week') {
+      const { start, end } = getWeekBounds(activeDate);
+      const data = await schedulesApi.getSchedulesRange(start, end);
+      setSchedules(data);
+    } else {
+      const data = await schedulesApi.getSchedules(activeDate);
+      setSchedules(data);
+    }
+  }, [activeDate, viewMode]);
+
+  const loadActiveSession = useCallback(async () => {
+    const sess = await sessionsApi.getActiveSession();
+    setActiveSession(sess);
+    if (!sess) setLinkedScheduleId(null);
+  }, []);
+
+  const loadGcalStatus = useCallback(async () => {
+    try {
+      const status = await gcalApi.getStatus();
+      setGcalStatus(status);
+      return status;
+    } catch {
+      return { configured: false, connected: false };
+    }
+  }, []);
+
+  const loadGcalEvents = useCallback(
+    async (connectedOverride) => {
+      const isConnected =
+        connectedOverride !== undefined ? connectedOverride : gcalStatus.connected;
+      if (!isConnected) {
+        setGcalEvents([]);
+        return;
+      }
       try {
-        const data = await schedulesApi.getSchedules(date);
-        setSchedules(data);
-      } catch (err) {
-        pushToast(err.message, { type: 'error' });
+        const range =
+          viewMode === 'week'
+            ? getWeekBounds(activeDate)
+            : { start: activeDate, end: activeDate };
+        const events = await gcalApi.getEvents(range.start, range.end);
+        setGcalEvents(events);
+      } catch {
+        setGcalEvents([]);
       }
     },
-    [pushToast]
+    [activeDate, viewMode, gcalStatus.connected]
   );
 
   useEffect(() => {
-    loadTasks();
-  }, [loadTasks]);
+    const params = new URLSearchParams(window.location.search);
+    const gcalParam = params.get('gcal');
+    if (gcalParam === 'connected') {
+      pushToast('Google Calendar connected');
+      window.history.replaceState({}, '', window.location.pathname);
+    } else if (gcalParam === 'error' || gcalParam === 'unconfigured') {
+      pushToast('Google Calendar connection failed or not configured', 'error');
+      window.history.replaceState({}, '', window.location.pathname);
+    }
+  }, [pushToast]);
 
   useEffect(() => {
-    loadSchedules(scheduleDate);
-  }, [scheduleDate, loadSchedules]);
+    let mounted = true;
+    (async () => {
+      try {
+        const [, , , status] = await Promise.all([
+          loadTasks(),
+          loadSchedules(),
+          loadActiveSession(),
+          loadGcalStatus(),
+        ]);
+        if (mounted && status?.connected) {
+          await loadGcalEvents(true);
+        }
+      } catch (err) {
+        if (mounted) pushToast(err.message || 'Failed to load workspace', 'error');
+      } finally {
+        if (mounted) setLoading(false);
+      }
+    })();
+    return () => {
+      mounted = false;
+    };
+  }, [loadTasks, loadSchedules, loadActiveSession, loadGcalStatus, pushToast]);
 
+  useEffect(() => {
+    loadSchedules().catch((err) => pushToast(err.message, 'error'));
+    loadGcalEvents().catch(() => {});
+  }, [activeDate, viewMode, loadSchedules, loadGcalEvents, pushToast]);
+
+  const schedulesForActiveDate = useMemo(
+    () => schedules.filter((s) => s.date === activeDate),
+    [schedules, activeDate]
+  );
+
+  // --- Task & Stage Mutations ---
   async function handleCreateTask(payload) {
     try {
-      const created = await tasksApi.createTask(payload);
-      setTasks((prev) => [created, ...prev]);
-      setSelectedTaskId(created.id);
-      return created;
+      await tasksApi.createTask(payload);
+      await loadTasks();
     } catch (err) {
-      pushToast(err.message, { type: 'error' });
-      return null;
+      pushToast(err.message, 'error');
     }
   }
 
-  async function handleUpdateTask(id, payload) {
+  async function handleDeleteTask(taskId) {
     try {
-      const updated = await tasksApi.updateTask(id, payload);
-      setTasks((prev) => prev.map((t) => (t.id === id ? updated : t)));
-      loadSchedules(scheduleDate);
+      await tasksApi.deleteTask(taskId);
+      await Promise.all([loadTasks(), loadSchedules()]);
+      pushToast('Project deleted');
     } catch (err) {
-      pushToast(err.message, { type: 'error' });
-    }
-  }
-
-  async function handleDeleteTask(id) {
-    const target = tasks.find((t) => t.id === id);
-    try {
-      await tasksApi.deleteTask(id);
-      setTasks((prev) => {
-        const next = prev.filter((t) => t.id !== id);
-        if (selectedTaskId === id) {
-          setSelectedTaskId(next[0]?.id || null);
-        }
-        return next;
-      });
-      loadSchedules(scheduleDate);
-
-      if (target) {
-        pushToast(`Deleted "${target.title}"`, {
-          onUndo: async () => {
-            const restored = await tasksApi.createTask({
-              title: target.title,
-              goal_tag: target.goal_tag,
-              estimated_mins: target.estimated_mins,
-              status: target.status,
-            });
-            setTasks((prev) => [restored, ...prev]);
-            setSelectedTaskId(restored.id);
-          },
-        });
-      }
-    } catch (err) {
-      pushToast(err.message, { type: 'error' });
+      pushToast(err.message, 'error');
     }
   }
 
@@ -182,373 +251,524 @@ export default function App() {
       await tasksApi.addSegment(taskId, payload);
       await loadTasks();
     } catch (err) {
-      pushToast(err.message, { type: 'error' });
+      pushToast(err.message, 'error');
     }
   }
 
   async function handleUpdateSegment(segmentId, payload) {
     try {
       await tasksApi.updateSegment(segmentId, payload);
-      await loadTasks();
+      await Promise.all([loadTasks(), loadSchedules()]);
     } catch (err) {
-      pushToast(err.message, { type: 'error' });
+      pushToast(err.message, 'error');
     }
   }
 
   async function handleDeleteSegment(segmentId) {
     try {
       await tasksApi.deleteSegment(segmentId);
-      await loadTasks();
+      await Promise.all([loadTasks(), loadSchedules()]);
     } catch (err) {
-      pushToast(err.message, { type: 'error' });
+      pushToast(err.message, 'error');
     }
   }
 
-  async function handleReorderSegments(taskId, segmentIds) {
+  // --- Schedule & Rollover Mutations ---
+  async function handleScheduleStage(taskId, segmentId, plannedMins = 30) {
+    // Pick next free slot starting at 09:00 or after the last block today
+    const sorted = [...schedulesForActiveDate].sort((a, b) =>
+      a.start_time.localeCompare(b.start_time)
+    );
+    let startMins = 9 * 60;
+    if (sorted.length > 0) {
+      const lastEnd = toMins(sorted[sorted.length - 1].end_time);
+      startMins = Math.max(9 * 60, lastEnd);
+    }
+    if (startMins > 22 * 60) startMins = 9 * 60;
+    const duration = Math.max(15, Math.min(240, Math.round(plannedMins / 15) * 15 || 30));
+
     try {
-      const updatedTask = await tasksApi.reorderSegments(taskId, segmentIds);
-      setTasks((prev) => prev.map((t) => (t.id === taskId ? updatedTask : t)));
+      await schedulesApi.createSchedule({
+        task_id: taskId,
+        segment_id: segmentId,
+        date: activeDate,
+        start_time: fromMins(startMins),
+        end_time: fromMins(startMins + duration),
+        planned_mins: duration,
+      });
+      await loadSchedules();
+      pushToast(`Scheduled for ${fromMins(startMins)}`);
     } catch (err) {
-      pushToast(err.message, { type: 'error' });
+      pushToast(err.message, 'error');
     }
   }
 
   async function handleCreateSchedule(payload) {
     try {
-      const created = await schedulesApi.createSchedule(payload);
-      setSchedules((prev) =>
-        [...prev, created].sort((a, b) => a.start_time.localeCompare(b.start_time))
-      );
+      await schedulesApi.createSchedule(payload);
+      await loadSchedules();
     } catch (err) {
-      pushToast(err.message, { type: 'error' });
+      pushToast(err.message, 'error');
     }
   }
 
   async function handleUpdateSchedule(id, payload) {
     try {
-      const updated = await schedulesApi.updateSchedule(id, payload);
-      setSchedules((prev) =>
-        prev
-          .map((s) => (s.id === id ? updated : s))
-          .sort((a, b) => a.start_time.localeCompare(b.start_time))
-      );
+      await schedulesApi.updateSchedule(id, payload);
+      await loadSchedules();
     } catch (err) {
-      pushToast(err.message, { type: 'error' });
+      pushToast(err.message, 'error');
     }
   }
 
   async function handleDeleteSchedule(id) {
-    const target = schedules.find((s) => s.id === id);
     try {
       await schedulesApi.deleteSchedule(id);
-      setSchedules((prev) => prev.filter((s) => s.id !== id));
-      if (target) {
-        pushToast(`Removed "${target.task_title}" block`, {
-          onUndo: async () => {
-            await handleCreateSchedule({
-              task_id: target.task_id,
-              date: target.date,
-              start_time: target.start_time,
-              end_time: target.end_time,
-            });
-          },
-        });
-      }
+      await loadSchedules();
     } catch (err) {
-      pushToast(err.message, { type: 'error' });
+      pushToast(err.message, 'error');
     }
   }
 
-  function handleFocusTask(taskId) {
-    setFocusTaskId(taskId);
-    setView('focus');
+  async function handleRollover(payload) {
+    try {
+      const res = await schedulesApi.rollover(payload);
+      await loadSchedules();
+      if (res.rolled_over_count > 0) {
+        pushToast(`Rolled over ${res.rolled_over_count} block(s) to ${res.to_date}`);
+      } else {
+        pushToast('No unfinished blocks to roll over');
+      }
+    } catch (err) {
+      pushToast(err.message, 'error');
+    }
   }
 
-  const selectedTask = tasks.find((t) => t.id === selectedTaskId) || null;
-  const hideShell = zenMode && view === 'focus';
+  // --- Floating Timer Mutations ---
+  async function handleStartTimer(taskId, segmentId = null, scheduleId = null) {
+    try {
+      if (activeSession) {
+        await sessionsApi.completeSession(activeSession.id, 'aborted');
+      }
+      const created = await sessionsApi.startSession({
+        task_id: taskId,
+        segment_id: segmentId,
+      });
+      setActiveSession(created);
+      setLinkedScheduleId(scheduleId || null);
+    } catch (err) {
+      pushToast(err.message, 'error');
+    }
+  }
+
+  async function handlePauseTimer(sessionId) {
+    try {
+      const updated = await sessionsApi.pauseSession(sessionId);
+      setActiveSession(updated);
+    } catch (err) {
+      pushToast(err.message, 'error');
+    }
+  }
+
+  async function handleResumeTimer(sessionId) {
+    try {
+      const updated = await sessionsApi.resumeSession(sessionId);
+      setActiveSession(updated);
+    } catch (err) {
+      pushToast(err.message, 'error');
+    }
+  }
+
+  async function handleCompleteTimer(sessionId, scheduleId) {
+    try {
+      const res = await sessionsApi.completeSession(sessionId, 'completed', scheduleId);
+      setActiveSession(null);
+      setLinkedScheduleId(null);
+      await Promise.all([loadTasks(), loadSchedules()]);
+      pushToast(`Logged ${res.logged_mins || 0}m of focused work`);
+    } catch (err) {
+      pushToast(err.message, 'error');
+    }
+  }
+
+  async function handleDiscardTimer(sessionId) {
+    try {
+      await sessionsApi.completeSession(sessionId, 'aborted');
+      setActiveSession(null);
+      setLinkedScheduleId(null);
+      pushToast('Session discarded');
+    } catch (err) {
+      pushToast(err.message, 'error');
+    }
+  }
+
+  // --- Google Calendar Actions ---
+  async function handleConnectGcal() {
+    if (!gcalStatus.configured) {
+      pushToast(
+        'Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in server .env to enable Google Calendar',
+        'error'
+      );
+      return;
+    }
+    window.location.href = gcalApi.getAuthUrl();
+  }
+
+  async function handleToggleGcalMenu() {
+    const next = !showGcalMenu;
+    setShowGcalMenu(next);
+    if (next && gcalCalendars.length === 0) {
+      try {
+        const cals = await gcalApi.getCalendars();
+        setGcalCalendars(cals);
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  async function handleSelectCalendar(payload) {
+    try {
+      const updated = await gcalApi.selectCalendar(payload);
+      setGcalStatus((prev) => ({
+        ...prev,
+        target_calendar_id: updated.target_calendar_id,
+        calendar_name: updated.calendar_name,
+      }));
+      setShowGcalMenu(false);
+      await loadGcalEvents(true);
+      pushToast(`Syncing with "${updated.calendar_name}"`);
+    } catch (err) {
+      pushToast(err.message, 'error');
+    }
+  }
+
+  async function handleSyncNow() {
+    setGcalSyncing(true);
+    try {
+      await Promise.all([loadSchedules(), loadGcalEvents(true)]);
+      pushToast('Google Calendar synced');
+    } finally {
+      setGcalSyncing(false);
+      setShowGcalMenu(false);
+    }
+  }
+
+  async function handleDisconnectGcal() {
+    try {
+      await gcalApi.disconnect();
+      setGcalStatus((prev) => ({
+        ...prev,
+        connected: false,
+        target_calendar_id: null,
+        calendar_name: null,
+      }));
+      setGcalCalendars([]);
+      setGcalEvents([]);
+      setShowGcalMenu(false);
+      pushToast('Google Calendar disconnected');
+    } catch (err) {
+      pushToast(err.message, 'error');
+    }
+  }
+
+  const stepDays = viewMode === 'week' ? 7 : 1;
 
   return (
-    <div className="yoru-canvas min-h-screen text-[var(--washi-paper)] flex flex-col lg:flex-row pb-20 lg:pb-0 transition-colors">
-      {/* Desktop Vertical Edge Nav */}
-      {!hideShell && (
-        <nav
-          aria-label="Primary navigation"
-          className="hidden lg:flex flex-col justify-between w-16 shrink-0 bg-[var(--sumi-ink)] border-r border-[rgba(239,232,216,0.12)] py-6 items-center"
-        >
-          <div className="flex flex-col items-center gap-5">
-            <div
-              className="w-9 h-9 bg-[var(--shin-crimson)] flex items-center justify-center font-display font-bold text-lg text-[#EFE8D8]"
-              title="Latuq"
-            >
-              剣
-            </div>
-            <div className="w-6 h-px bg-[rgba(159,168,181,0.25)]" />
-            {NAV_ITEMS.map((item) => {
-              const Icon = item.icon;
-              const active = view === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => setView(item.id)}
-                  title={`${item.label} (${item.shortcut})`}
-                  className={`p-2.5 transition-colors ${
-                    active
-                      ? 'text-[var(--blood-fresh)] border-l-2 border-[var(--blood-fresh)]'
-                      : 'text-[var(--hagane-steel)] hover:text-[var(--washi-paper)]'
-                  }`}
-                >
-                  <Icon className="w-5 h-5" />
-                </button>
-              );
-            })}
+    <div className="latuq-canvas min-h-screen text-[var(--latuq-ink)] flex flex-col transition-colors">
+      <SplashIntro theme={theme} />
+
+      {/* Top Header */}
+      <header className="sticky top-0 z-20 border-b border-[var(--latuq-border)] bg-[var(--latuq-bg)]/90 backdrop-blur-md">
+        <div className="max-w-[1480px] mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-3">
+          {/* Brand */}
+          <div className="flex items-center gap-2.5">
+            <img
+              src={theme === 'dark' ? '/brand/mark-light.svg' : '/brand/mark-ink.svg'}
+              alt="Latuq"
+              className="w-7 h-7 object-contain select-none"
+            />
+            <span className="font-display font-bold text-lg tracking-tight text-[var(--latuq-ink)]">
+              Latuq
+            </span>
           </div>
 
-          <div className="flex flex-col items-center gap-3">
+          {/* Date Navigator + Day/Week Toggle */}
+          <div className="flex items-center gap-1.5 sm:gap-2">
+            <div className="inline-flex items-center rounded-lg border border-[var(--latuq-border)] bg-[var(--latuq-surface)] p-0.5">
+              <button
+                type="button"
+                onClick={() => setActiveDate((d) => addDays(d, -stepDays))}
+                className="p-1.5 rounded-md hover:bg-[var(--latuq-surface-muted)] text-[var(--latuq-ink)]"
+                aria-label="Previous"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveDate(getTodayStr())}
+                className="px-2.5 py-1 text-xs font-semibold text-[var(--latuq-ink)] hover:bg-[var(--latuq-surface-muted)] rounded-md"
+              >
+                Today
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveDate((d) => addDays(d, stepDays))}
+                className="p-1.5 rounded-md hover:bg-[var(--latuq-surface-muted)] text-[var(--latuq-ink)]"
+                aria-label="Next"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="hidden sm:inline-flex items-center rounded-lg border border-[var(--latuq-border)] bg-[var(--latuq-surface)] p-0.5">
+              {['day', 'week'].map((mode) => (
+                <button
+                  key={mode}
+                  type="button"
+                  onClick={() => setViewMode(mode)}
+                  className={`px-2.5 py-1 text-xs font-semibold rounded-md capitalize transition-colors ${
+                    viewMode === mode
+                      ? 'bg-[var(--latuq-ink)] text-[var(--latuq-bg)]'
+                      : 'text-[var(--latuq-ink-muted)] hover:text-[var(--latuq-ink)]'
+                  }`}
+                >
+                  {mode}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Right Controls: GCal Status/Connect + Theme Toggle */}
+          <div className="flex items-center gap-2 relative">
+            {gcalStatus.connected ? (
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={handleToggleGcalMenu}
+                  className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold border border-[var(--latuq-border)] bg-[var(--latuq-surface)] text-[var(--latuq-ink)] hover:bg-[var(--latuq-surface-muted)] transition-colors"
+                >
+                  <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
+                  <span className="max-w-[110px] sm:max-w-[160px] truncate">
+                    {gcalStatus.calendar_name || 'Google Calendar'}
+                  </span>
+                  <ChevronDown className="w-3.5 h-3.5 text-[var(--latuq-ink-muted)]" />
+                </button>
+
+                {showGcalMenu && (
+                  <div className="absolute right-0 mt-2 w-64 ink-surface p-2 shadow-xl z-40 flex flex-col gap-1">
+                    <div className="px-2 py-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--latuq-ink-muted)]">
+                      Target Calendar
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleSelectCalendar({ create_latuq: true })}
+                      className="text-left px-2.5 py-1.5 rounded-lg text-xs font-medium hover:bg-[var(--latuq-surface-muted)] text-[var(--latuq-ink)]"
+                    >
+                      + Create / Use &quot;Latuq&quot; Calendar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSelectCalendar({ calendar_id: 'primary' })}
+                      className={`text-left px-2.5 py-1.5 rounded-lg text-xs hover:bg-[var(--latuq-surface-muted)] ${
+                        gcalStatus.target_calendar_id === 'primary'
+                          ? 'font-semibold text-[var(--latuq-ink)] bg-[var(--latuq-surface-muted)]/60'
+                          : 'text-[var(--latuq-ink-muted)]'
+                      }`}
+                    >
+                      Primary Calendar
+                    </button>
+                    {gcalCalendars
+                      .filter((c) => !c.primary)
+                      .map((c) => (
+                        <button
+                          key={c.id}
+                          type="button"
+                          onClick={() => handleSelectCalendar({ calendar_id: c.id })}
+                          className={`text-left px-2.5 py-1.5 rounded-lg text-xs truncate hover:bg-[var(--latuq-surface-muted)] ${
+                            gcalStatus.target_calendar_id === c.id
+                              ? 'font-semibold text-[var(--latuq-ink)] bg-[var(--latuq-surface-muted)]/60'
+                              : 'text-[var(--latuq-ink-muted)]'
+                          }`}
+                        >
+                          {c.summary}
+                        </button>
+                      ))}
+
+                    <div className="my-1 border-t border-[var(--latuq-border)]" />
+                    <button
+                      type="button"
+                      onClick={handleSyncNow}
+                      disabled={gcalSyncing}
+                      className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium hover:bg-[var(--latuq-surface-muted)] text-[var(--latuq-ink)]"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${gcalSyncing ? 'animate-spin' : ''}`} />
+                      Sync Now
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleDisconnectGcal}
+                      className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium hover:bg-red-500/10 text-red-600 dark:text-red-400"
+                    >
+                      <LogOut className="w-3.5 h-3.5" />
+                      Disconnect
+                    </button>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={handleConnectGcal}
+                className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold border border-[var(--latuq-border)] bg-[var(--latuq-surface)] text-[var(--latuq-ink)] hover:bg-[var(--latuq-surface-muted)] transition-colors"
+              >
+                <Link2 className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Connect Google Calendar</span>
+                <span className="sm:hidden">GCal</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
-              title={`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`}
-              className="p-2 text-[var(--hagane-steel)] hover:text-[var(--washi-paper)]"
+              aria-label="Toggle theme"
+              className="p-2 rounded-lg border border-[var(--latuq-border)] bg-[var(--latuq-surface)] text-[var(--latuq-ink)] hover:bg-[var(--latuq-surface-muted)]"
             >
               {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             </button>
-            <button
-              type="button"
-              onClick={() => setShowShortcuts(true)}
-              title="Keyboard shortcuts (?)"
-              className="p-2 text-[var(--hagane-steel)] hover:text-[var(--washi-paper)]"
-            >
-              <HelpCircle className="w-4 h-4" />
-            </button>
           </div>
-        </nav>
-      )}
+        </div>
+      </header>
 
-      {/* Main Content */}
-      <main
-        className={`flex-1 w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 flex flex-col gap-5 ${
-          hideShell ? 'max-w-4xl justify-center' : 'max-w-[1440px]'
-        }`}
-      >
-        {!hideShell && (
-          <header className="animate-iaido flex flex-wrap items-end justify-between gap-4 pb-4 border-b border-[rgba(159,168,181,0.2)]">
-            <div>
-              <h1 className="font-display text-3xl font-bold text-[var(--washi-paper)]">
-                {view === 'tasks'
-                  ? 'Tasks & Timelines'
-                  : view === 'schedule'
-                  ? 'Daily Schedule'
-                  : 'Active Focus Player'}
-              </h1>
-              <p className="text-sm text-[var(--hagane-steel)] mt-1">
-                {view === 'tasks'
-                  ? 'Organize tasks by goal and split each one into ordered focus segments.'
-                  : view === 'schedule'
-                  ? 'Time-block your day by placing tasks into dedicated focus windows.'
-                  : 'Timestamp-accurate focus sessions with segment progression and daily summary.'}
-              </p>
-            </div>
-
-            <div className="flex items-center gap-2">
-              <div className="flex items-center gap-1.5">
-                {NAV_ITEMS.map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => setView(item.id)}
-                    className={`px-3 py-1.5 text-xs font-medium border transition-colors ${
-                      view === item.id
-                        ? 'bg-[var(--shin-crimson)] border-[var(--shin-crimson)] text-[#EFE8D8]'
-                        : 'bg-[var(--sumi-ink)] border-[rgba(159,168,181,0.22)] text-[var(--hagane-steel)] hover:text-[var(--washi-paper)]'
-                    }`}
-                  >
-                    {item.label}
-                  </button>
-                ))}
-              </div>
-              <button
-                type="button"
-                onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
-                className="lg:hidden p-1.5 border border-[rgba(159,168,181,0.22)] text-[var(--hagane-steel)]"
-                aria-label="Toggle theme"
-              >
-                {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-              </button>
-            </div>
-          </header>
-        )}
-
+      {/* Main Split-Screen Workspace */}
+      <main className="flex-1 w-full max-w-[1480px] mx-auto px-4 sm:px-6 py-5 pb-28 md:pb-24">
         {loading ? (
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-            {[0, 1].map((idx) => (
-              <div key={idx} className="glass-panel p-5 space-y-3 animate-pulse">
-                <div className="h-5 w-40 bg-[rgba(159,168,181,0.18)] rounded" />
-                <div className="h-10 w-full bg-[rgba(159,168,181,0.12)] rounded" />
-                <div className="h-16 w-full bg-[rgba(159,168,181,0.1)] rounded" />
-                <div className="h-16 w-full bg-[rgba(159,168,181,0.1)] rounded" />
-              </div>
-            ))}
+          <div className="ink-surface p-12 flex items-center justify-center min-h-[320px]">
+            <LoadingSpinner theme={theme} size={56} label="Loading Latuq…" />
           </div>
         ) : (
-          <>
-            {view === 'tasks' && (
-              <div className="grid grid-cols-1 lg:grid-cols-[1.05fr_1fr] gap-5 items-start">
-                <TaskList
-                  tasks={tasks}
-                  selectedTaskId={selectedTaskId}
-                  onSelectTask={setSelectedTaskId}
-                  onCreateTask={handleCreateTask}
-                  onUpdateTask={handleUpdateTask}
-                  onDeleteTask={handleDeleteTask}
-                />
-                <SegmentEditor
-                  task={selectedTask}
-                  onAddSegment={handleAddSegment}
-                  onUpdateSegment={handleUpdateSegment}
-                  onDeleteSegment={handleDeleteSegment}
-                  onReorderSegments={handleReorderSegments}
-                />
-              </div>
-            )}
-
-            {view === 'schedule' && (
-              <DayTimeline
-                date={scheduleDate}
-                onChangeDate={setScheduleDate}
+          <div className="grid grid-cols-1 md:grid-cols-[1.05fr_1.35fr] gap-5 items-start">
+            {/* Left Panel: Stages & Budget */}
+            <div className={mobileTab === 'stages' ? 'block' : 'hidden md:block'}>
+              <StagesPanel
                 tasks={tasks}
+                schedulesForDate={schedulesForActiveDate}
+                activeDate={activeDate}
+                dailyTargetMins={dailyTargetMins}
+                onChangeDailyTarget={setDailyTargetMins}
+                onCreateTask={handleCreateTask}
+                onDeleteTask={handleDeleteTask}
+                onAddSegment={handleAddSegment}
+                onUpdateSegment={handleUpdateSegment}
+                onDeleteSegment={handleDeleteSegment}
+                onScheduleStage={handleScheduleStage}
+                onStartTimer={(taskId, segId) => handleStartTimer(taskId, segId, null)}
+              />
+            </div>
+
+            {/* Right Panel: Interactive Calendar Timeline */}
+            <div className={mobileTab === 'calendar' ? 'block' : 'hidden md:block'}>
+              <CalendarTimeline
+                activeDate={activeDate}
+                viewMode={viewMode}
                 schedules={schedules}
+                gcalEvents={gcalEvents}
+                tasks={tasks}
+                onSelectDate={setActiveDate}
+                onChangeViewMode={setViewMode}
                 onCreateSchedule={handleCreateSchedule}
                 onUpdateSchedule={handleUpdateSchedule}
                 onDeleteSchedule={handleDeleteSchedule}
-                onFocusTask={handleFocusTask}
+                onRollover={handleRollover}
+                onStartTimer={handleStartTimer}
               />
-            )}
+            </div>
 
-            {view === 'focus' && (
-              <FocusPlayer
-                tasks={tasks}
-                focusTaskId={focusTaskId}
-                onSelectFocusTask={setFocusTaskId}
-                onMarkSegmentDone={async (_taskId, segmentId, isDone) => {
-                  await handleUpdateSegment(segmentId, { is_done: isDone });
-                }}
-                zenMode={zenMode}
-                onToggleZen={() => setZenMode((z) => !z)}
-                onNotify={(msg) => pushToast(msg)}
-              />
+            {/* Mobile-only Timer Tab */}
+            {mobileTab === 'timer' && (
+              <div className="md:hidden">
+                <FloatingTimer
+                  activeSession={activeSession}
+                  linkedScheduleId={linkedScheduleId}
+                  tasks={tasks}
+                  mobileFullView
+                  onStartQuick={(taskId, segId) => handleStartTimer(taskId, segId, null)}
+                  onPause={handlePauseTimer}
+                  onResume={handleResumeTimer}
+                  onComplete={handleCompleteTimer}
+                  onDiscard={handleDiscardTimer}
+                />
+              </div>
             )}
-          </>
+          </div>
         )}
       </main>
 
-      {/* Mobile Bottom Glass Bar */}
-      {!hideShell && (
-        <nav className="lg:hidden fixed bottom-0 inset-x-0 z-30 glass-panel rounded-none border-x-0 border-b-0 flex items-center justify-around py-2.5">
-          {NAV_ITEMS.map((item) => {
+      {/* Docked Floating Timer (hidden on mobile Timer tab to avoid duplicate) */}
+      <div className={mobileTab === 'timer' ? 'hidden md:block' : 'block'}>
+        <FloatingTimer
+          activeSession={activeSession}
+          linkedScheduleId={linkedScheduleId}
+          tasks={tasks}
+          onStartQuick={(taskId, segId) => handleStartTimer(taskId, segId, null)}
+          onPause={handlePauseTimer}
+          onResume={handleResumeTimer}
+          onComplete={handleCompleteTimer}
+          onDiscard={handleDiscardTimer}
+        />
+      </div>
+
+      {/* Mobile Bottom Navigation Bar */}
+      <nav
+        aria-label="Mobile navigation"
+        className="md:hidden fixed bottom-0 inset-x-0 z-30 border-t border-[var(--latuq-border)] bg-[var(--latuq-surface)]/95 backdrop-blur-md pb-[env(safe-area-inset-bottom)]"
+      >
+        <div className="grid grid-cols-3 h-14">
+          {[
+            { id: 'stages', label: 'Stages', icon: Layers },
+            { id: 'calendar', label: 'Calendar', icon: Calendar },
+            { id: 'timer', label: 'Timer', icon: Timer },
+          ].map((item) => {
             const Icon = item.icon;
-            const active = view === item.id;
+            const active = mobileTab === item.id;
             return (
               <button
                 key={item.id}
                 type="button"
-                onClick={() => setView(item.id)}
-                className={`flex flex-col items-center gap-1 text-xs ${
-                  active ? 'text-[var(--blood-fresh)]' : 'text-[var(--hagane-steel)]'
+                onClick={() => setMobileTab(item.id)}
+                className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold transition-colors ${
+                  active
+                    ? 'text-[var(--latuq-ink)]'
+                    : 'text-[var(--latuq-ink-muted)]'
                 }`}
               >
-                <Icon className="w-4 h-4" />
-                {item.label}
+                <div
+                  className={`px-3 py-0.5 rounded-full ${
+                    active ? 'bg-[var(--latuq-accent)]/45' : ''
+                  }`}
+                >
+                  <Icon className="w-4 h-4" />
+                </div>
+                <span>{item.label}</span>
               </button>
             );
           })}
-        </nav>
-      )}
-
-      {/* Subtle Corner Shortcut Trigger (desktop) */}
-      {!hideShell && (
-        <button
-          type="button"
-          onClick={() => setShowShortcuts(true)}
-          title="Keyboard shortcuts (?)"
-          className="hidden lg:inline-flex fixed bottom-4 right-4 z-20 w-8 h-8 items-center justify-center bg-[var(--sumi-ink)] border border-[rgba(159,168,181,0.25)] text-xs font-semibold text-[var(--hagane-steel)] hover:text-[var(--washi-paper)]"
-        >
-          ?
-        </button>
-      )}
-
-      {/* Keyboard Shortcuts Modal */}
-      {showShortcuts && (
-        <div
-          onClick={() => setShowShortcuts(false)}
-          className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="glass-panel p-5 w-full max-w-sm space-y-4"
-          >
-            <div className="flex items-center justify-between">
-              <h2 className="font-display text-lg text-[var(--washi-paper)]">Keyboard Shortcuts</h2>
-              <button
-                type="button"
-                onClick={() => setShowShortcuts(false)}
-                className="p-1 text-[var(--hagane-steel)] hover:text-[var(--washi-paper)]"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <div className="space-y-2 text-xs">
-              {[
-                ['1 / 2 / 3', 'Switch Tasks / Schedule / Focus'],
-                ['N', 'Focus New Task input (Tasks view)'],
-                ['Space', 'Start / Pause / Resume (Focus view)'],
-                ['?', 'Toggle this shortcuts legend'],
-                ['Esc', 'Close modals or exit Zen mode'],
-              ].map(([key, desc]) => (
-                <div key={key} className="flex items-center justify-between py-1 border-b border-[rgba(159,168,181,0.12)]">
-                  <span className="text-[var(--hagane-steel)]">{desc}</span>
-                  <kbd className="px-2 py-0.5 bg-[var(--sumi-ink)] border border-[rgba(159,168,181,0.28)] font-mono text-[11px] text-[var(--washi-paper)]">
-                    {key}
-                  </kbd>
-                </div>
-              ))}
-            </div>
-          </div>
         </div>
-      )}
+      </nav>
 
-      {/* Toast Stack */}
+      {/* Toasts */}
       {toasts.length > 0 && (
-        <div className="fixed bottom-16 lg:bottom-14 right-4 z-40 flex flex-col gap-2 max-w-xs w-full pointer-events-none">
-          {toasts.map((toast) => (
+        <div className="fixed top-16 right-4 z-50 flex flex-col gap-2 max-w-xs">
+          {toasts.map((t) => (
             <div
-              key={toast.id}
-              className={`pointer-events-auto glass-panel px-3.5 py-2.5 text-xs flex items-center justify-between gap-3 ${
-                toast.type === 'error' ? 'border-[var(--blood-fresh)]' : ''
+              key={t.id}
+              className={`ink-surface px-3.5 py-2.5 text-xs font-medium shadow-lg border-l-4 ${
+                t.type === 'error'
+                  ? 'border-l-red-500 text-red-600 dark:text-red-400'
+                  : 'border-l-[var(--latuq-accent)] text-[var(--latuq-ink)]'
               }`}
             >
-              <span className="text-[var(--washi-paper)]">{toast.message}</span>
-              <div className="flex items-center gap-2 shrink-0">
-                {toast.onUndo && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      toast.onUndo();
-                      setToasts((prev) => prev.filter((t) => t.id !== toast.id));
-                    }}
-                    className="font-semibold text-[var(--kogane-gold)] hover:underline"
-                  >
-                    Undo
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => setToasts((prev) => prev.filter((t) => t.id !== toast.id))}
-                  className="text-[var(--hagane-steel)] hover:text-[var(--washi-paper)]"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              </div>
+              {t.message}
             </div>
           ))}
         </div>

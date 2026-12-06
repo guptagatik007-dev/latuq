@@ -1,4 +1,4 @@
-const API_BASE = '/api/focus';
+const API_BASE = `${import.meta.env.VITE_API_URL || ''}/api/focus`;
 
 async function request(path, options = {}) {
   const res = await fetch(`${API_BASE}${path}`, {
@@ -30,10 +30,10 @@ export const sessionsApi = {
     request(`/sessions/${id}/pause`, { method: 'PATCH' }),
   resumeSession: (id) =>
     request(`/sessions/${id}/resume`, { method: 'PATCH' }),
-  completeSession: (id, status = 'completed') =>
+  completeSession: (id, status = 'completed', scheduleId = null) =>
     request(`/sessions/${id}/complete`, {
       method: 'PATCH',
-      body: JSON.stringify({ status }),
+      body: JSON.stringify({ status, schedule_id: scheduleId }),
     }),
   getSummary: (date) =>
     request(`/sessions/summary?date=${encodeURIComponent(date)}`),
